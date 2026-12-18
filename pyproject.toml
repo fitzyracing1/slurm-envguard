@@ -26,6 +26,11 @@ classifiers = [
 ]
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/fitzyracing1/slurm-envguard"
+Repository = "https://github.com/fitzyracing1/slurm-envguard"
+Issues = "https://github.com/fitzyracing1/slurm-envguard/issues"
+
 [project.scripts]
 slurm-envguard = "slurm_envguard.cli:main"
 
