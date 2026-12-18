@@ -1,0 +1,95 @@
+diff --git a/configs/slurm.py b/configs/slurm.py
+index b8db788..672a9a7 100644
+--- a/configs/slurm.py
++++ b/configs/slurm.py
+@@ -5,20 +5,12 @@ from typing import Any
+ import os
+ import dotenv
+ 
++from slurm_envguard import env_path
++
+ # load the env variables from a .env file
+ dotenv.load_dotenv()
+ 
+ 
+-def _remote_hf_cache(subdir: str) -> str | None:
+-    """Path under $HF_CACHE_REMOTE, or None when it is not configured.
+-
+-    Evaluated at import time, so it must not raise: otherwise every CLI
+-    invocation (including ``amalia --help``) fails when HF_CACHE_REMOTE is unset.
+-    """
+-    base = os.getenv("HF_CACHE_REMOTE")
+-    return os.path.join(base, subdir) if base else None
+-
+-
+ @dataclass(frozen=True)
+ class SardineConfig:
+     """Container for default SLURM-related launch parameters."""
+@@ -59,10 +51,10 @@ class MarenostrumConfig:
+     templates_file: str = (
+         "./templates/launch.sbatch.j2"
+     )
+-    hf_home: str | None = _remote_hf_cache("huggingface")
+-    hf_hub_cache: str | None = _remote_hf_cache("huggingface/hub")
+-    hf_assets_cache: str | None = _remote_hf_cache("huggingface/assets")
+-    hf_datasets_cache: str | None = _remote_hf_cache("huggingface/datasets")
++    hf_home: str | None = env_path("HF_CACHE_REMOTE", "huggingface")
++    hf_hub_cache: str | None = env_path("HF_CACHE_REMOTE", "huggingface/hub")
++    hf_assets_cache: str | None = env_path("HF_CACHE_REMOTE", "huggingface/assets")
++    hf_datasets_cache: str | None = env_path("HF_CACHE_REMOTE", "huggingface/datasets")
+     hf_hub_offline: bool = True
+ 
+ 
+diff --git a/scripts/cli.py b/scripts/cli.py
+index b3136bc..553391d 100644
+--- a/scripts/cli.py
++++ b/scripts/cli.py
+@@ -17,6 +17,7 @@ import tyro
+ 
+ from configs.models import HARNESS_MODEL_CONFIGS
+ from configs.slurm import SLURM_CONFIGS
++from slurm_envguard import MissingEnvConfigError, validate_profile
+ from tasks.configs import HARNESS_TASK_CONFIGS, TASK_GROUPS
+ 
+ # Configure logger
+@@ -145,6 +146,16 @@ def _resolve_tasks(config: EvalConfig) -> Sequence[str]:
+     return TASK_GROUPS[config.task_group]
+ 
+ 
++PROFILE_REQUIREMENTS = {
++    "marenostrum": {
++        "hf_home": "HF_CACHE_REMOTE",
++        "hf_hub_cache": "HF_CACHE_REMOTE",
++        "hf_assets_cache": "HF_CACHE_REMOTE",
++        "hf_datasets_cache": "HF_CACHE_REMOTE",
++    },
++}
++
++
+ def _apply_slurm_defaults(config: EvalConfig) -> None:
+     if not config.slurm_config:
+         return
+@@ -158,16 +169,13 @@ def _apply_slurm_defaults(config: EvalConfig) -> None:
+     selected_config = SLURM_CONFIGS[config.slurm_config]
+     logging.info(f"Selected config: {selected_config}")
+ 
+-    missing = [
+-        key
+-        for key in ("hf_home", "hf_hub_cache", "hf_assets_cache", "hf_datasets_cache")
+-        if hasattr(selected_config, key) and getattr(selected_config, key) is None
+-    ]
+-    if missing:
+-        raise ValueError(
+-            f"SLURM profile '{config.slurm_config}' needs HF_CACHE_REMOTE to be set "
+-            f"(in the environment or in .env); unresolved: {', '.join(missing)}"
+-        )
++    required = PROFILE_REQUIREMENTS.get(config.slurm_config)
++    if required:
++        try:
++            validate_profile(config.slurm_config, selected_config, required)
++        except MissingEnvConfigError as exc:
++            # Keep raising a plain ValueError, as before.
++            raise ValueError(str(exc)) from None
+ 
+     for key, value in asdict(selected_config).items():
+         setattr(config, key, value)
